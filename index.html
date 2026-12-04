@@ -340,6 +340,19 @@
         </div>
       </section>
       <section class="settings-section">
+        <h3 class="section-heading">Округление рублей</h3>
+        <div class="settings-card">
+          <label class="field">Точность
+            <select id="rub-decimals" aria-label="Округление рублей">
+              <option value="2">С копейками — 2 знака</option>
+              <option value="1">Один знак после запятой</option>
+              <option value="0">Без копеек</option>
+            </select>
+          </label>
+          <p class="settings-help">Применяется к суммам в рублях в таблице и конвертере.</p>
+        </div>
+      </section>
+      <section class="settings-section">
         <h3 class="section-heading">Основная валюта</h3>
         <div class="settings-card">
           <select id="base-currency" class="base-select" aria-label="Основная валюта"></select>
@@ -404,6 +417,7 @@
         expandedPath: [],
         rangeLevel: 0,
         theme: 'light',
+        rubDecimals: 2,
         currencies: [
           { code: 'RUB', name: 'Российский рубль', symbol: '₽', rate: '1', direction: 'currency-to-base', quote: '1' },
           { code: 'AED', name: 'ОАЭ', symbol: 'د.إ', rate: '25', direction: 'base-to-currency', quote: '0.04' },
@@ -437,7 +451,7 @@
         baseSelect: $('base-currency'), currencies: $('currency-settings'), addForm: $('add-currency-form'),
         newQuoteLabel: $('new-quote-label'), newQuotePrefix: $('new-quote-prefix'), newQuoteSuffix: $('new-quote-suffix'),
         newQuoteRef: $('new-quote-ref'), liveRatesNote: $('live-rates-note'),
-        themeButton: $('theme-button'), themeIcon: $('theme-icon'), toast: $('toast')
+        themeButton: $('theme-button'), themeIcon: $('theme-icon'), rubDecimals: $('rub-decimals'), toast: $('toast')
       };
 
       function escapeHTML(value) {
@@ -584,7 +598,8 @@
             expandedPath,
             rangeLevel,
             reversed: stored.reversed === true,
-            theme: stored.theme === 'dark' ? 'dark' : 'light'
+            theme: stored.theme === 'dark' ? 'dark' : 'light',
+            rubDecimals: [0, 1, 2].includes(Number(stored.rubDecimals)) ? Number(stored.rubDecimals) : DEFAULTS.rubDecimals
           };
         } catch (_) {
           return structuredClone(DEFAULTS);
@@ -628,17 +643,27 @@
         return (input * sourceRate + targetRate / 2n) / targetRate;
       }
 
+      function roundScaled(value, decimals) {
+        if (value === null) return null;
+        const negative = value < 0n;
+        const absolute = negative ? -value : value;
+        const rounding = 10n ** BigInt(12 - decimals);
+        const rounded = ((absolute + rounding / 2n) / rounding) * rounding;
+        return negative ? -rounded : rounded;
+      }
+
       function formatAmount(scaled, code) {
         if (scaled === null) return '—';
         const absolute = scaled < 0n ? -scaled : scaled;
-        const precision = absolute >= 100n * SCALE ? 2 : 4;
-        const rounding = 10n ** BigInt(12 - precision);
-        const rounded = ((absolute + rounding / 2n) / rounding) * rounding;
-        const whole = rounded / SCALE;
-        const fraction = (rounded % SCALE).toString().padStart(12, '0').slice(0, precision).replace(/0+$/, '').padEnd(2, '0');
+        const precision = code === 'RUB' ? state.rubDecimals : absolute >= 100n * SCALE ? 2 : 4;
+        const rounded = roundScaled(scaled, precision);
+        const roundedAbsolute = rounded < 0n ? -rounded : rounded;
+        const whole = roundedAbsolute / SCALE;
+        const fraction = (roundedAbsolute % SCALE).toString().padStart(12, '0').slice(0, precision);
+        const fractionText = code === 'RUB' ? fraction : fraction.replace(/0+$/, '').padEnd(2, '0');
         const grouped = whole.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '\u202f');
         const symbol = currency(code)?.symbol || code;
-        return `${scaled < 0n ? '−' : ''}${grouped},${fraction} ${symbol}`;
+        return `${rounded < 0n ? '−' : ''}${grouped}${fractionText ? `,${fractionText}` : ''} ${symbol}`;
       }
 
       function quoteText(item) {
@@ -750,6 +775,7 @@
         els.baseSelect.innerHTML = state.currencies.map(item =>
           `<option value="${escapeHTML(item.code)}" ${item.code === state.base ? 'selected' : ''}>${escapeHTML(item.code)} — ${escapeHTML(item.name)}</option>`
         ).join('');
+        els.rubDecimals.value = String(state.rubDecimals);
         els.currencies.innerHTML = state.currencies.map((item, index) => {
           const isBase = item.code === state.base;
           const direction = item.direction;
@@ -796,6 +822,12 @@
 
       function bindSettingsEvents() {
         els.baseSelect.onchange = () => setBaseCurrency(els.baseSelect.value);
+        els.rubDecimals.onchange = () => {
+          const next = Number(els.rubDecimals.value);
+          state.rubDecimals = [0, 1, 2].includes(next) ? next : DEFAULTS.rubDecimals;
+          persist();
+          renderHome();
+        };
         els.currencies.querySelectorAll('[data-field]').forEach(input => {
           input.addEventListener('change', () => updateCurrencyField(input));
           if (input.dataset.field === 'quote') input.addEventListener('keydown', event => {
